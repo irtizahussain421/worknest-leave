@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://xquoiebzvbzxvksvbxfl.supabase.co; base-uri 'none'; form-action 'none'">
+  <title>WorkNest · Leave request</title>
+  <!--
+    WorkNest leave confirmation page (GitHub Pages: irtizahussain421/worknest-leave).
+    Nothing secret here. The link from the email carries a one-time token after "#"
+    (never sent to GitHub). Opening this page only SHOWS the leave; only the
+    Confirm button sends a POST that decides. All checks happen on the server.
+  -->
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f5f3fa; color: #1e1b2e; font: 15px/1.5 "Segoe UI", Arial, sans-serif; }
+    .wrap { max-width: 520px; margin: 0 auto; padding: 24px 16px; }
+    .card { background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(30, 27, 46, .06); }
+    .head { background: #8C59FF; color: #fff; font-weight: 700; font-size: 18px; padding: 16px 20px; }
+    .body { padding: 20px; }
+    h1 { font-size: 19px; margin: 0 0 12px; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 16px; }
+    dt { color: #6b6880; }
+    dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .msg { padding: 12px 14px; border-radius: 8px; background: #f7f3ff; border-left: 4px solid #8C59FF; margin: 12px 0; }
+    .msg.bad { background: #fef3f2; border-color: #b42318; }
+    .msg.good { background: #ecfdf3; border-color: #17733d; }
+    label { display: block; font-weight: 600; margin: 8px 0 6px; }
+    textarea { width: 100%; font: inherit; padding: 10px; border: 1px solid #d9d6e6; border-radius: 8px; resize: vertical; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+    button { font: inherit; font-weight: 700; border: none; border-radius: 8px; padding: 12px 20px; cursor: pointer; }
+    .approve { background: #8C59FF; color: #fff; }
+    .reject { background: #b42318; color: #fff; }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    .switch { background: none; color: #6b3df0; padding: 0; font-weight: 600; }
+    .muted { color: #6b6880; font-size: 13px; }
+    @media (max-width: 420px) {
+      dl { grid-template-columns: 1fr; gap: 0; }
+      dt { margin-top: 8px; }
+      .buttons button:not(.switch) { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="head">WorkNest</div>
+      <div class="body" id="app"><p class="muted">Loading leave request…</p></div>
+    </div>
+    <p class="muted" style="text-align:center;margin-top:12px">You can also approve or reject in the WorkNest app.</p>
+  </div>
+
+  <script>
+    (function () {
+      var API = 'https://xquoiebzvbzxvksvbxfl.supabase.co/functions/v1/leave-email';
+      var ROLE = { admin: 'Admin', manager: 'Manager', employee: 'Employee' };
+      var app = document.getElementById('app');
+
+      var params = new URLSearchParams(location.hash.slice(1));
+      var token = params.get('t') || '';
+      var action = params.get('a') === 'reject' ? 'reject' : 'approve';
+      var info = null;
+
+      function el(tag, attrs, children) {
+        var node = document.createElement(tag);
+        Object.keys(attrs || {}).forEach(function (k) {
+          if (k === 'text') node.textContent = attrs[k];
+          else if (k === 'onclick') node.addEventListener('click', attrs[k]);
+          else node.setAttribute(k, attrs[k]);
+        });
+        (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+        return node;
+      }
+
+      function show() {
+        app.textContent = '';
+        for (var i = 0; i < arguments.length; i++) if (arguments[i]) app.appendChild(arguments[i]);
+      }
+
+      function message(text, kind) {
+        return el('div', { class: 'msg' + (kind ? ' ' + kind : ''), text: text });
+      }
+
+      function post(body) {
+        return fetch(API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          referrerPolicy: 'no-referrer',
+        }).then(function (r) { return r.json(); });
+      }
+
+      // Dates 'YYYY-MM-DD' (calendar days, no time zone shift)
+      function utc(key) { var p = key.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]); }
+      function fmt(key) {
+        return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+          .format(new Date(utc(key)));
+      }
+      function days(from, to) {
+        var total = Math.round((utc(to) - utc(from)) / 86400000) + 1, work = 0;
+        for (var t = utc(from); t <= utc(to); t += 86400000) { var d = new Date(t).getUTCDay(); if (d !== 0 && d !== 6) work++; }
+        return total + (total === 1 ? ' day' : ' days') + ' (' + work + (work === 1 ? ' working day' : ' working days') + ')';
+      }
+
+      function details(leave) {
+        var rows = [
+          ['Name', leave.name + ' (' + leave.employee_code + ')'],
+          ['Role', (ROLE[leave.role] || leave.role) + (leave.department ? ' · ' + leave.department : '')],
+          ['Dates', leave.from_date === leave.to_date ? fmt(leave.from_date) : fmt(leave.from_date) + ' – ' + fmt(leave.to_date)],
+          ['Days', days(leave.from_date, leave.to_date)],
+          ['Type', 'Leave (whole days)'],
+          ['Reason', leave.reason],
+        ];
+        var dl = el('dl');
+        rows.forEach(function (r) { dl.appendChild(el('dt', { text: r[0] })); dl.appendChild(el('dd', { text: r[1] })); });
+        return dl;
+      }
+
+      function render(errorText) {
+        var leave = info.leave;
+        var isReject = action === 'reject';
+        var note = isReject ? el('textarea', { id: 'note', rows: '3', maxlength: '1000', placeholder: 'Optional – the employee will see this' }) : null;
+        var confirmBtn = el('button', {
+          class: isReject ? 'reject' : 'approve',
+          text: isReject ? 'Confirm reject' : 'Confirm approve',
+          onclick: function () { confirmDecision(confirmBtn, note); },
+        });
+        var other = el('button', {
+          class: 'switch',
+          text: isReject ? 'Approve instead' : 'Reject instead',
+          onclick: function () { action = isReject ? 'approve' : 'reject'; render(); },
+        });
+        show(
+          el('h1', { text: isReject ? 'Reject this leave?' : 'Approve this leave?' }),
+          details(leave),
+          isReject ? el('label', { for: 'note', text: 'Reason for rejection (optional)' }) : null,
+          note,
+          errorText ? message(errorText, 'bad') : null,
+          el('div', { class: 'buttons' }, [confirmBtn, other]),
+          el('p', { class: 'muted', text: 'Nothing changes until you press Confirm.' })
+        );
+      }
+
+      function confirmDecision(btn, noteBox) {
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        post({ action: 'token_decide', token: token, decision: action, note: noteBox ? noteBox.value.trim() : '' })
+          .then(function (res) {
+            if (res && res.ok) {
+              var done = res.status === 'approved' ? 'Leave approved.' : 'Leave rejected.';
+              show(
+                el('h1', { text: done }),
+                details(info.leave),
+                message(done + (res.email_sent ? ' ' + info.leave.name + ' has been emailed.' : ' (The email to ' + info.leave.name + ' could not be sent, but the decision is saved.)'), 'good'),
+                el('p', { class: 'muted', text: 'You can close this page.' })
+              );
+            } else {
+              show(el('h1', { text: 'Not saved' }), details(info.leave), message((res && res.message) || 'Something went wrong. Try again or open WorkNest.', 'bad'));
+            }
+          })
+          .catch(function () { render('Could not reach WorkNest. Check your internet and try again.'); });
+      }
+
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+        show(el('h1', { text: 'Link not valid' }), message('This link is not complete. Open the email again, or approve or reject in WorkNest.', 'bad'));
+        return;
+      }
+
+      // Only reads the leave. Deciding needs the Confirm button.
+      post({ action: 'token_info', token: token })
+        .then(function (res) {
+          info = res || {};
+          if (info.state === 'ok' && info.leave) return render();
+          show(
+            el('h1', { text: info.state === 'decided' ? 'Already decided' : 'Link cannot be used' }),
+            info.leave ? details(info.leave) : null,
+            message(info.message || 'This link is not valid. Open WorkNest to approve or reject.', info.state === 'decided' ? '' : 'bad')
+          );
+        })
+        .catch(function () {
+          show(el('h1', { text: 'Could not load' }), message('Could not reach WorkNest. Check your internet and reload this page.', 'bad'));
+        });
+    })();
+  </script>
+</body>
+</html>
