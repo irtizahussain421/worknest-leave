@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex, nofollow">
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://xquoiebzvbzxvksvbxfl.supabase.co; base-uri 'none'; form-action 'none'">
-  <title>WorkNest · Approval</title>
+  <title>WorkNest · Leave request</title>
   <!--
     WorkNest leave confirmation page (GitHub Pages: irtizahussain421/worknest-leave).
     Nothing secret here. The link from the email carries a one-time token after "#"
@@ -48,7 +48,7 @@
   <div class="wrap">
     <div class="card">
       <div class="head">WorkNest</div>
-      <div class="body" id="app"><p class="muted">Loading request…</p></div>
+      <div class="body" id="app"><p class="muted">Loading leave request…</p></div>
     </div>
     <p class="muted" style="text-align:center;margin-top:12px">You can also approve or reject in the WorkNest app.</p>
   </div>
@@ -62,16 +62,7 @@
       var params = new URLSearchParams(location.hash.slice(1));
       var token = params.get('t') || '';
       var action = params.get('a') === 'reject' ? 'reject' : 'approve';
-      // k=remote → remote access request, otherwise a leave request
-      var isRemote = params.get('k') === 'remote';
-      var KIND = isRemote ? 'remote access' : 'leave';
-      var A_INFO = isRemote ? 'remote_token_info' : 'token_info';
-      var A_DECIDE = isRemote ? 'remote_token_decide' : 'token_decide';
       var info = null;
-      document.title = isRemote ? 'WorkNest · Remote access request' : 'WorkNest · Leave request';
-
-      // The server sends { leave } for leave and { request } for remote access
-      function item() { return info ? (isRemote ? info.request : info.leave) : null; }
 
       function el(tag, attrs, children) {
         var node = document.createElement(tag);
@@ -114,25 +105,7 @@
         return total + (total === 1 ? ' day' : ' days') + ' (' + work + (work === 1 ? ' working day' : ' working days') + ')';
       }
 
-      function pkt(iso) {
-        return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
-          .format(new Date(iso)) + ' (Pakistan time)';
-      }
-
       function details(leave) {
-        if (isRemote) {
-          var r = [
-            ['Name', leave.name + ' (' + leave.employee_code + ')'],
-            ['Role', (ROLE[leave.role] || leave.role) + (leave.department ? ' · ' + leave.department : '')],
-            ['Work day', fmt(leave.work_date)],
-            ['Requested at', pkt(leave.requested_at)],
-            ['Request', 'Work outside the office network today'],
-          ];
-          if (leave.ip) r.push(['Network (IP)', leave.ip]);
-          var dlr = el('dl');
-          r.forEach(function (x) { dlr.appendChild(el('dt', { text: x[0] })); dlr.appendChild(el('dd', { text: x[1] })); });
-          return dlr;
-        }
         var rows = [
           ['Name', leave.name + ' (' + leave.employee_code + ')'],
           ['Role', (ROLE[leave.role] || leave.role) + (leave.department ? ' · ' + leave.department : '')],
@@ -147,9 +120,9 @@
       }
 
       function render(errorText) {
-        var leave = item();
+        var leave = info.leave;
         var isReject = action === 'reject';
-        var note = isReject ? el('textarea', { id: 'note', rows: '3', maxlength: '1000', placeholder: 'Optional – they will see this' }) : null;
+        var note = isReject ? el('textarea', { id: 'note', rows: '3', maxlength: '1000', placeholder: 'Optional – the employee will see this' }) : null;
         var confirmBtn = el('button', {
           class: isReject ? 'reject' : 'approve',
           text: isReject ? 'Confirm reject' : 'Confirm approve',
@@ -161,9 +134,9 @@
           onclick: function () { action = isReject ? 'approve' : 'reject'; render(); },
         });
         show(
-          el('h1', { text: isReject ? 'Reject this ' + KIND + '?' : 'Approve this ' + KIND + '?' }),
+          el('h1', { text: isReject ? 'Reject this leave?' : 'Approve this leave?' }),
           details(leave),
-          isReject ? el('label', { for: 'note', text: isRemote ? 'Note (optional)' : 'Reason for rejection (optional)' }) : null,
+          isReject ? el('label', { for: 'note', text: 'Reason for rejection (optional)' }) : null,
           note,
           errorText ? message(errorText, 'bad') : null,
           el('div', { class: 'buttons' }, [confirmBtn, other]),
@@ -174,20 +147,18 @@
       function confirmDecision(btn, noteBox) {
         btn.disabled = true;
         btn.textContent = 'Saving…';
-        post({ action: A_DECIDE, token: token, decision: action, note: noteBox ? noteBox.value.trim() : '' })
+        post({ action: 'token_decide', token: token, decision: action, note: noteBox ? noteBox.value.trim() : '' })
           .then(function (res) {
             if (res && res.ok) {
-              var label = isRemote ? 'Remote access' : 'Leave';
-              var done = res.status === 'approved' ? label + ' approved.' : label + ' rejected.';
-              var who = item().name;
+              var done = res.status === 'approved' ? 'Leave approved.' : 'Leave rejected.';
               show(
                 el('h1', { text: done }),
-                details(item()),
-                message(done + (res.email_sent ? ' ' + who + ' has been emailed.' : ' (The email to ' + who + ' could not be sent, but the decision is saved.)'), 'good'),
+                details(info.leave),
+                message(done + (res.email_sent ? ' ' + info.leave.name + ' has been emailed.' : ' (The email to ' + info.leave.name + ' could not be sent, but the decision is saved.)'), 'good'),
                 el('p', { class: 'muted', text: 'You can close this page.' })
               );
             } else {
-              show(el('h1', { text: 'Not saved' }), details(item()), message((res && res.message) || 'Something went wrong. Try again or open WorkNest.', 'bad'));
+              show(el('h1', { text: 'Not saved' }), details(info.leave), message((res && res.message) || 'Something went wrong. Try again or open WorkNest.', 'bad'));
             }
           })
           .catch(function () { render('Could not reach WorkNest. Check your internet and try again.'); });
@@ -198,14 +169,14 @@
         return;
       }
 
-      // Only reads the request. Deciding needs the Confirm button.
-      post({ action: A_INFO, token: token })
+      // Only reads the leave. Deciding needs the Confirm button.
+      post({ action: 'token_info', token: token })
         .then(function (res) {
           info = res || {};
-          if (info.state === 'ok' && item()) return render();
+          if (info.state === 'ok' && info.leave) return render();
           show(
             el('h1', { text: info.state === 'decided' ? 'Already decided' : 'Link cannot be used' }),
-            item() ? details(item()) : null,
+            info.leave ? details(info.leave) : null,
             message(info.message || 'This link is not valid. Open WorkNest to approve or reject.', info.state === 'decided' ? '' : 'bad')
           );
         })
